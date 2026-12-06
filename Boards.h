@@ -847,6 +847,9 @@
       #define DIO2_AS_RF_SWITCH true
       #define HAS_BUSY true
       #define HAS_TCXO true
+      #define HAS_RF_SWITCH_RX_TX true
+      const int pin_rxen = 38; // Wio-SX1262 RF switch (RXEN)
+      const int pin_txen = -1;
 
       #define HAS_DISPLAY false
       #define HAS_CONSOLE true

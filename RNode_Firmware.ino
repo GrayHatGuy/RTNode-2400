@@ -398,7 +398,7 @@ void setup() {
     boot_seq();
   #endif
 
-  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4 && BOARD_MODEL != BOARD_HELTEC32_V3 && BOARD_MODEL != BOARD_TWATCH_S3_PLUS
+  #if BOARD_MODEL != BOARD_RAK4631 && BOARD_MODEL != BOARD_HELTEC_T114 && BOARD_MODEL != BOARD_TECHO && BOARD_MODEL != BOARD_T3S3 && BOARD_MODEL != BOARD_TBEAM_S_V1 && BOARD_MODEL != BOARD_HELTEC32_V4 && BOARD_MODEL != BOARD_HELTEC32_V3 && BOARD_MODEL != BOARD_TWATCH_S3_PLUS && BOARD_MODEL != BOARD_XIAO_S3
     // Some boards need to wait until the hardware UART is set up before booting
     // the full firmware. In the case of the RAK4631, Heltec T114, and Heltec V3,
     // the line below will wait until a serial connection is actually established
@@ -1171,7 +1171,7 @@ void ISR_VECT receive_callback(int packet_size) {
       // contexts. Non-split RNode framing uses a low nibble of 0; split
       // RNode frames are full-size fragments. Raw RNS control/announce
       // frames seen here have a non-zero low nibble and fit in one LoRa frame.
-      if ((header & 0x0F) != 0 && (packet_size + 1) < SINGLE_MTU) {
+      if ((header & 0x0F) != 0 && (packet_size + 1) < SINGLE_MTU && !(isSplitPacket(header) && seq == sequence)) {
         read_len = 0;
         pbuf[read_len++] = header;
         getPacketData(packet_size);
