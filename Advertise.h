@@ -29,6 +29,7 @@
 #include <Transport.h>
 #include <Reticulum.h>
 #include <Cryptography/HKDF.h>
+#include <SHA256.h>
 #include <Log.h>
 #include <math.h>
 #include <string.h>
@@ -77,7 +78,7 @@ extern char     rtc_node_hash_hex[33];
 
 // Defaults — must match Reticulum's interface-announcer defaults so the
 // stamp validates against the on-network handler (RNS/Discovery.py).
-#define ADV_DEFAULT_STAMP_COST      14
+#define ADV_DEFAULT_STAMP_COST      16 // RNS 1.6 receivers require >= 16 (Discovery.py DEFAULT_STAMP_VALUE)
 #define ADV_WORKBLOCK_EXPAND_ROUNDS 20
 #define ADV_STAMP_SIZE              32 /* SHA-256 / HASHLENGTH/8 */
 
@@ -284,19 +285,22 @@ static bool advertise_generate_stamp(const RNS::Bytes& workblock,
     // result against this threshold by counting leading zero bits.
     const uint32_t leading_zero_bits_required = cost;
 
+    // Hash the (constant) workblock once and reuse the SHA-256 midstate, so each
+    // attempt only hashes the 32-byte candidate. Same result, much faster, and
+    // the main loop is no longer blocked for minutes.
+    SHA256 wb_state; wb_state.update(workblock.data(), workblock.size());
     uint32_t round = 0;
     while (true) {
         RNS::Bytes candidate = RNS::Cryptography::random(ADV_STAMP_SIZE);
 
-        RNS::Bytes hash_input;
-        hash_input.append(workblock);
-        hash_input.append(candidate);
-        RNS::Bytes h = RNS::Identity::full_hash(hash_input);
+        SHA256 h_state = wb_state;
+        h_state.update(candidate.data(), candidate.size());
+        uint8_t h[32]; h_state.finalize(h, 32);
 
         // Count leading zero bits.
         uint32_t lz = 0;
-        const uint8_t* hp = h.data();
-        size_t hsize = h.size();
+        const uint8_t* hp = h;
+        size_t hsize = 32;
         for (size_t i = 0; i < hsize && lz < leading_zero_bits_required; ++i) {
             uint8_t byte = hp[i];
             if (byte == 0) {
@@ -388,15 +392,17 @@ static RNS::Bytes advertise_build_info() {
         if (firewall_state.advert_jitter && advertise_destination) {
             advertise_apply_jitter(adv_lat, adv_lon, advertise_destination.hash());
         }
+        // No location configured: send nil like Python RNS instead of 0,0.
+        bool has_location = (firewall_state.advert_lat != 0.0 || firewall_state.advert_lon != 0.0);
         adv_mp_key(packed, ADV_FIELD_LATITUDE);
-        adv_mp_float64(packed, adv_lat);
+        if (has_location) adv_mp_float64(packed, adv_lat); else adv_mp_byte(packed, 0xc0);
         adv_mp_key(packed, ADV_FIELD_LONGITUDE);
-        adv_mp_float64(packed, adv_lon);
+        if (has_location) adv_mp_float64(packed, adv_lon); else adv_mp_byte(packed, 0xc0);
     }
 
-    // HEIGHT (float64) — not configurable yet; default to 0 metres.
+    // HEIGHT (float64) — not configurable yet; 0 m, or nil when no location is set.
     adv_mp_key(packed, ADV_FIELD_HEIGHT);
-    adv_mp_float64(packed, 0.0);
+    if (firewall_state.advert_lat != 0.0 || firewall_state.advert_lon != 0.0) adv_mp_float64(packed, 0.0); else adv_mp_byte(packed, 0xc0);
 
     // RNodeInterface-specific radio parameters (per Discovery.py:144-148).
     adv_mp_key(packed, ADV_FIELD_FREQUENCY);
@@ -437,7 +443,7 @@ static void advertise_send_announce() {
     }
 
     if (need_pow) {
-        RNS::verbose("[Advertise] Generating workblock + stamp (cost=14, this may take a few seconds)");
+        RNS::verbose("[Advertise] Generating workblock + stamp (cost=" + std::to_string(ADV_DEFAULT_STAMP_COST) + ")");
         RNS::Bytes workblock = advertise_stamp_workblock(infohash);
         if (!advertise_generate_stamp(workblock, ADV_DEFAULT_STAMP_COST, stamp)) {
             RNS::error("[Advertise] Stamp generation failed; skipping announce");
